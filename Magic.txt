@@ -62,6 +62,8 @@ local State = {
 	HeadHeightOffset = 14,
 	Running = true,
 	LastBossTier = "T1",
+	LockedBossTier = nil,
+	InChestPhase = false,
 	EnabledBosses = {
 		T1 = true,
 		T2 = false,
@@ -389,16 +391,20 @@ local function setStatus(text)
 end
 
 BossTab:Toggle({
-	Title = "Auto Farm (🎄CHRISTMAS BOSS🎄)",
+	Title = "Auto Farm (CHRISTMAS BOSS)",
 	Value = false,
 	Callback = function(v)
 		State.AutoFarm = v == true
+		if not State.AutoFarm then
+			State.LockedBossTier = nil
+			State.InChestPhase = false
+		end
 		setStatus(State.AutoFarm and "Farmeando bosses en ON..." or "Inactivo")
 	end,
 })
 
 BossTab:Toggle({
-	Title = "Fast Punch👊",
+	Title = "Fast Punch",
 	Value = true,
 	Callback = function(v)
 		State.FastPunch = v == true
@@ -406,7 +412,7 @@ BossTab:Toggle({
 })
 
 BossTab:Toggle({
-	Title = "Auto TP Cofre👋👑",
+	Title = "Auto TP Cofre",
 	Value = true,
 	Callback = function(v)
 		State.AutoChestOnDeath = v == true
@@ -414,7 +420,7 @@ BossTab:Toggle({
 })
 
 BossTab:Toggle({
-	Title = "Auto Open Chest👑",
+	Title = "Auto Open Chest",
 	Value = true,
 	Callback = function(v)
 		State.AutoOpenChest = v == true
@@ -422,7 +428,7 @@ BossTab:Toggle({
 })
 
 BossTab:Slider({
-	Title = "Altura sobre la cabeza👨",
+	Title = "Altura sobre la cabeza",
 	Min = 6,
 	Max = 35,
 	Default = State.HeadHeightOffset,
@@ -432,9 +438,9 @@ BossTab:Slider({
 })
 
 BossTab:Button({
-	Title = "TP + Abrir Crate (Manual👋) ",
+	Title = "TP + Abrir Crate (Manual)",
 	Callback = function()
-		local tierKey = State.ActiveOrder[#State.ActiveOrder] or State.LastBossTier or "T1"
+		local tierKey = State.LockedBossTier or State.ActiveOrder[#State.ActiveOrder] or State.LastBossTier or "T1"
 		local info = getTierInfo(tierKey)
 		if info and info.chestPos then
 			tpToPosition(info.chestPos, 6)
@@ -445,7 +451,7 @@ BossTab:Button({
 	end,
 })
 
-BossTab:Section({ Title = "Christmas Bosses Select👀" })
+BossTab:Section({ Title = "Christmas Bosses Select" })
 
 for _, info in ipairs(BOSS_TIERS) do
 	BossTab:Toggle({
@@ -454,7 +460,7 @@ for _, info in ipairs(BOSS_TIERS) do
 		Value = State.EnabledBosses[info.tier] == true,
 		Callback = function(enabled)
 			setBossEnabled(info.tier, enabled)
-			if enabled then
+			if enabled and not State.AutoFarm then
 				local liveModel = findLiveBossModel(info.name)
 				setStatus(string.format("TP cabeza %s", info.tier))
 				tpAboveBoss(liveModel, info.bossPos)
@@ -466,23 +472,24 @@ for _, info in ipairs(BOSS_TIERS) do
 	})
 end
 
--- Watchers reactivos solo para christmasBossChestPrompt con ActionText == "Open"
 local descConn = workspace.DescendantAdded:Connect(function(obj)
-	if not State.Running or not State.AutoOpenChest or not State.AutoFarm then return end
+	if not State.Running or not State.AutoOpenChest or not State.AutoFarm or not State.InChestPhase then return end
 	if obj:IsA("ProximityPrompt") then
 		task.wait(0.15)
-		local tierInfo = getTierInfo(State.LastBossTier)
+		local activeTier = State.LockedBossTier or State.LastBossTier
+		local tierInfo = getTierInfo(activeTier)
 		if promptMatchesTier(obj, tierInfo) then
-			fireBossChestPrompt(obj, State.LastBossTier)
+			fireBossChestPrompt(obj, activeTier)
 		end
 	end
 end)
 
 local shownConn = ProximityPromptService.PromptShown:Connect(function(prompt)
-	if not State.Running or not State.AutoOpenChest or not State.AutoFarm then return end
-	local tierInfo = getTierInfo(State.LastBossTier)
+	if not State.Running or not State.AutoOpenChest or not State.AutoFarm or not State.InChestPhase then return end
+	local activeTier = State.LockedBossTier or State.LastBossTier
+	local tierInfo = getTierInfo(activeTier)
 	if promptMatchesTier(prompt, tierInfo) then
-		fireBossChestPrompt(prompt, State.LastBossTier)
+		fireBossChestPrompt(prompt, activeTier)
 	end
 end)
 
@@ -490,12 +497,14 @@ if Window and Window.OnDestroy then
 	Window:OnDestroy(function()
 		State.Running = false
 		State.AutoFarm = false
+		State.LockedBossTier = nil
+		State.InChestPhase = false
 		if descConn then descConn:Disconnect() end
 		if shownConn then shownConn:Disconnect() end
 	end)
 end
 
--- Loop principal: SOLO farmea los bosses que estén en ON
+-- Loop principal: LOCK estricto por boss (mata -> abre cofre -> pasa al siguiente)
 task.spawn(function()
 	while State.Running do
 		if State.AutoFarm then
@@ -507,26 +516,29 @@ task.spawn(function()
 			end
 
 			if #queue == 0 then
+				State.LockedBossTier = nil
+				State.InChestPhase = false
 				setStatus("Enciende al menos un boss en ON")
 				task.wait(0.4)
 			else
 				for _, tierKey in ipairs(queue) do
-					if not State.AutoFarm or not State.EnabledBosses[tierKey] or not State.Running then
+					if not State.AutoFarm or not State.Running then
 						break
 					end
+					if State.EnabledBosses[tierKey] then
+						local info = getTierInfo(tierKey)
+						State.LockedBossTier = info.tier
+						State.LastBossTier = info.tier
+						State.InChestPhase = false
 
-					local info = getTierInfo(tierKey)
-					State.LastBossTier = info.tier
-
-					if info then
 						local liveModel = findLiveBossModel(info.name)
-						setStatus(string.format("Cabeza %s (%s)", info.tier, info.name))
+						setStatus(string.format("LOCK %s (%s)", info.tier, info.name))
 						tpAboveBoss(liveModel, info.bossPos)
 
 						local startTime = os.clock()
 						local missingAnchorSince = liveModel and os.clock() or nil
 
-						while State.AutoFarm and State.EnabledBosses[info.tier] and State.Running do
+						while State.AutoFarm and State.Running do
 							liveModel = findLiveBossModel(info.name)
 							tpAboveBoss(liveModel, info.bossPos)
 
@@ -538,7 +550,7 @@ task.spawn(function()
 							missingAnchorSince = nextMissing
 
 							if not alive then
-								setStatus(string.format("%s muerto!", info.tier))
+								setStatus(string.format("%s muerto! Reclamando cofre...", info.tier))
 								break
 							end
 							if (os.clock() - startTime) >= 35 then
@@ -548,15 +560,18 @@ task.spawn(function()
 							task.wait(0.12)
 						end
 
-						if State.AutoFarm and State.EnabledBosses[info.tier] and State.AutoChestOnDeath then
+						if State.AutoFarm and State.Running and State.AutoChestOnDeath then
+							State.InChestPhase = true
 							setStatus(string.format("Abriendo crate %s", info.tier))
 							local t0 = os.clock()
 							local openedOnce = false
-							while State.AutoFarm and (os.clock() - t0) < 4.0 and not openedOnce do
+
+							while State.AutoFarm and State.Running and (os.clock() - t0) < 4.5 and not openedOnce do
 								local targetPrompt = nil
 								local targetPos = info.chestPos
+
 								for _, desc in ipairs(workspace:GetDescendants()) do
-									if desc:IsA("ProximityPrompt") and desc.Enabled and string.lower(desc.Name) == "christmasbosschestprompt" and string.lower(desc.ActionText or "") == "open" then
+									if desc:IsA("ProximityPrompt") and promptMatchesTier(desc, info) then
 										local p = getPromptWorldPos(desc)
 										if p and ((not info.chestPos) or (p - info.chestPos).Magnitude <= 220) then
 											targetPrompt = desc
@@ -565,10 +580,12 @@ task.spawn(function()
 										end
 									end
 								end
+
 								if targetPos then
 									tpToPosition(targetPos, 2.5)
 									task.wait(0.12)
 								end
+
 								if targetPrompt and State.AutoOpenChest then
 									openedOnce = fireBossChestPrompt(targetPrompt, info.tier)
 								elseif State.AutoOpenChest then
@@ -576,11 +593,16 @@ task.spawn(function()
 								end
 								task.wait(0.35)
 							end
+							State.InChestPhase = false
 						end
+
+						State.LockedBossTier = nil
 					end
 				end
 			end
 		else
+			State.LockedBossTier = nil
+			State.InChestPhase = false
 			setStatus("Inactivo")
 			task.wait(0.25)
 		end
