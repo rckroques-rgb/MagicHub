@@ -1,0 +1,542 @@
+-- MagicHub | Christmas Boss Hub (Todo en una sola tab: Auto Farm + ON/OFF)
+local Players = game:GetService("Players")
+local CollectionService = game:GetService("CollectionService")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+
+local LocalPlayer = Players.LocalPlayer
+
+local okWind, WindUI = pcall(function()
+	return loadstring(game:HttpGet("https://raw.githubusercontent.com/rckroques-rgb/HubTeam/64629e2fb305cf1c58f24e13b03125e80ff64c4a/windui.txt"))()
+end)
+
+if not okWind or type(WindUI) ~= "table" then
+	warn("[MagicHub] No se pudo cargar WindUI:", WindUI)
+	return
+end
+
+local BOSS_TIERS = {
+	{
+		tier = "T1",
+		name = "Cookie Crusher",
+		bossPos = Vector3.new(-19055.3, 151.7, -17871.4),
+		chestPos = Vector3.new(-19319.0, 176.2, -18208.0),
+	},
+	{
+		tier = "T2",
+		name = "Frostfang Yeti",
+		bossPos = Vector3.new(-20879.6, 210.5, -17729.0),
+		chestPos = Vector3.new(-20563.0, 236.2, -17957.0),
+	},
+	{
+		tier = "T3",
+		name = "Peppermint Commander",
+		bossPos = Vector3.new(-19111.1, 280.1, -17386.3),
+		chestPos = Vector3.new(-19517.7, 306.2, -17616.3),
+	},
+	{
+		tier = "T4",
+		name = "Krampus Warlord",
+		bossPos = Vector3.new(-20954.7, 350.9, -17226.8),
+		chestPos = Vector3.new(-20760.0, 376.2, -16818.0),
+	},
+	{
+		tier = "T5",
+		name = "North Star Titan",
+		bossPos = Vector3.new(-19838.4, 424.4, -16660.0),
+		chestPos = Vector3.new(-20327.8, 456.2, -16569.5),
+	},
+}
+
+local State = {
+	AutoFarm = false,
+	FastPunch = true,
+	AutoChestOnDeath = true,
+	AutoOpenChest = true,
+	HeadHeightOffset = 5,
+	Running = true,
+	CurrentBoss = nil,
+	EnabledBosses = {
+		T1 = true,
+		T2 = false,
+		T3 = false,
+		T4 = false,
+		T5 = false,
+	},
+	ActiveOrder = { "T1" },
+}
+
+local function setBossEnabled(tier, enabled)
+	State.EnabledBosses[tier] = enabled == true
+	for i = #State.ActiveOrder, 1, -1 do
+		if State.ActiveOrder[i] == tier then
+			table.remove(State.ActiveOrder, i)
+		end
+	end
+	if enabled then
+		table.insert(State.ActiveOrder, tier)
+	end
+end
+
+local function getRoot()
+	local char = LocalPlayer.Character
+	return char and char:FindFirstChild("HumanoidRootPart")
+end
+
+local function findLiveBossModel(bossName)
+	-- 1) Por tag
+	for _, inst in ipairs(CollectionService:GetTagged("ChristmasBoss")) do
+		if inst.Name == bossName and inst.Parent then
+			return inst
+		end
+	end
+	-- 2) Fallback: por nombre en todo el workspace
+	for _, inst in ipairs(workspace:GetDescendants()) do
+		if inst.Name == bossName and (inst:IsA("Model") or inst:IsA("BasePart")) then
+			if inst:FindFirstChildOfClass("Humanoid") or inst:IsA("Model") then
+				return inst
+			end
+		end
+	end
+	return nil
+end
+
+local function getAboveBossCFrame(model, fallbackPos)
+	local root = getRoot()
+	local currentPos = root and root.Position or Vector3.new()
+
+	if model and model.Parent then
+		local okBox, cf, size = pcall(function()
+			if model:IsA("Model") then
+				return model:GetBoundingBox()
+			end
+			return model.CFrame, model.Size
+		end)
+
+		local head = model:FindFirstChild("Head")
+		local topY = nil
+		local centerXZ = nil
+
+		if okBox and cf and size then
+			topY = cf.Position.Y + (size.Y * 0.5)
+			centerXZ = Vector3.new(cf.Position.X, 0, cf.Position.Z)
+		end
+		if head and head:IsA("BasePart") then
+			local headTop = head.Position.Y + (head.Size.Y * 0.5)
+			topY = topY and math.max(topY, headTop) or headTop
+			centerXZ = Vector3.new(head.Position.X, 0, head.Position.Z)
+		end
+
+		if topY and centerXZ then
+			local targetPos = Vector3.new(centerXZ.X, topY + State.HeadHeightOffset, centerXZ.Z)
+			local lookAtPos = Vector3.new(centerXZ.X, topY - 2, centerXZ.Z)
+			return CFrame.lookAt(targetPos, lookAtPos)
+		end
+	end
+
+	local pos = fallbackPos or currentPos
+	local targetPos = pos + Vector3.new(0, State.HeadHeightOffset + 4, 0)
+	return CFrame.lookAt(targetPos, pos)
+end
+
+local function tpAboveBoss(model, fallbackPos)
+	local root = getRoot()
+	if not root then return end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum.Sit = false
+	end
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.CFrame = getAboveBossCFrame(model, fallbackPos)
+end
+
+local function tpToPosition(pos, yOffset)
+	local root = getRoot()
+	if not root or not pos then return end
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.CFrame = CFrame.new(pos + Vector3.new(0, yOffset or 6, 0))
+end
+
+local function tryOpenCrate(chestPos)
+	local opened = false
+
+	if type(fireproximityprompt) == "function" then
+		for _, desc in ipairs(workspace:GetDescendants()) do
+			if desc:IsA("ProximityPrompt") and desc.Enabled then
+				local p = desc.Parent
+				local part = p and (p:IsA("BasePart") and p or p:FindFirstChildWhichIsA("BasePart", true))
+				if part and (part.Position - chestPos).Magnitude <= 55 then
+					pcall(function()
+						fireproximityprompt(desc)
+						opened = true
+					end)
+				end
+			end
+		end
+	end
+
+	if type(fireclickdetector) == "function" then
+		for _, desc in ipairs(workspace:GetDescendants()) do
+			if desc:IsA("ClickDetector") then
+				local p = desc.Parent
+				local part = p and (p:IsA("BasePart") and p or p:FindFirstChildWhichIsA("BasePart", true))
+				if part and (part.Position - chestPos).Magnitude <= 55 then
+					pcall(function()
+						fireclickdetector(desc)
+						opened = true
+					end)
+				end
+			end
+		end
+	end
+
+	local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
+	if playerGui then
+		for _, gui in ipairs(playerGui:GetDescendants()) do
+			if (gui:IsA("TextButton") or gui:IsA("ImageButton")) and gui.Visible and gui.AbsoluteSize.X > 20 and gui.AbsoluteSize.Y > 20 then
+				local txt = gui:IsA("TextButton") and string.lower(gui.Text) or ""
+				local nameLower = string.lower(gui.Name)
+				if string.find(txt, "open", 1, true) or string.find(nameLower, "open", 1, true) or string.find(nameLower, "crate", 1, true) then
+					local cx = gui.AbsolutePosition.X + (gui.AbsoluteSize.X * 0.5)
+					local cy = gui.AbsolutePosition.Y + (gui.AbsoluteSize.Y * 0.5)
+					pcall(function()
+						if type(firesignal) == "function" and gui.Activated then
+							firesignal(gui.Activated)
+						end
+						VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 0)
+						task.wait(0.04)
+						VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 0)
+						opened = true
+					end)
+				end
+			end
+		end
+	end
+
+	local rEvents = ReplicatedStorage:FindFirstChild("rEvents")
+	if rEvents then
+		for _, name in ipairs({ "christmasBossChestOpened", "bossChestOpenedEvent", "christmasHouseOpenChest" }) do
+			local ev = rEvents:FindFirstChild(name)
+			if ev and ev:IsA("RemoteEvent") then
+				pcall(function() ev:FireServer() end)
+			end
+		end
+	end
+
+	return opened
+end
+
+-- Simula el toque de las manos contra el boss (el golpe del juego depende del contacto)
+local function touchBoss(char, model)
+	if type(firetouchinterest) ~= "function" or not char or not model or not model.Parent then
+		return
+	end
+	local hands = {}
+	for _, n in ipairs({ "RightHand", "LeftHand", "Right Arm", "Left Arm" }) do
+		local p = char:FindFirstChild(n)
+		if p and p:IsA("BasePart") then
+			table.insert(hands, p)
+		end
+	end
+	if #hands == 0 then return end
+
+	local targets = {}
+	local main = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("Head") or model.PrimaryPart
+	if main and main:IsA("BasePart") then
+		table.insert(targets, main)
+	end
+	if #targets == 0 then
+		for _, d in ipairs(model:GetDescendants()) do
+			if d:IsA("BasePart") then
+				table.insert(targets, d)
+				if #targets >= 3 then break end
+			end
+		end
+	end
+
+	for _, hand in ipairs(hands) do
+		for _, part in ipairs(targets) do
+			pcall(function()
+				firetouchinterest(hand, part, 0)
+				firetouchinterest(hand, part, 1)
+			end)
+		end
+	end
+end
+
+local function equipAndPunch(bossModel)
+	local char = LocalPlayer.Character
+	local backpack = LocalPlayer:FindFirstChild("Backpack")
+	if char and backpack then
+		local punchTool = char:FindFirstChild("Punch") or backpack:FindFirstChild("Punch")
+		if punchTool and punchTool.Parent ~= char then
+			pcall(function() punchTool.Parent = char end)
+		end
+	end
+
+	local muscleEvent = LocalPlayer:FindFirstChild("muscleEvent")
+	if muscleEvent and muscleEvent:IsA("RemoteEvent") then
+		pcall(function() muscleEvent:FireServer("punch", "rightHand") end)
+		pcall(function() muscleEvent:FireServer("punch", "leftHand") end)
+	end
+
+	local tool = char and char:FindFirstChildOfClass("Tool")
+	if tool then
+		pcall(function() tool:Activate() end)
+	end
+
+	touchBoss(char, bossModel or State.CurrentBoss)
+end
+
+local function getBossHealth(model)
+	if not model or not model.Parent then return 0, false end
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	if hum then return hum.Health, true end
+	local attrHp = model:GetAttribute("Health") or model:GetAttribute("HP")
+	if type(attrHp) == "number" then return attrHp, true end
+	local numVal = model:FindFirstChild("Health") or model:FindFirstChild("HP")
+	if numVal and (numVal:IsA("NumberValue") or numVal:IsA("IntValue")) then
+		return numVal.Value, true
+	end
+	return nil, false
+end
+
+local function isBossAlive(model, missingAnchorSince)
+	if not model or not model.Parent then return false, missingAnchorSince end
+	local hp, hasHp = getBossHealth(model)
+	if hasHp and hp <= 0 then return false, missingAnchorSince end
+
+	local hasPart = model:IsA("BasePart") or (model:FindFirstChildWhichIsA("BasePart", true) ~= nil)
+	if hasPart then
+		return true, os.clock()
+	end
+	if missingAnchorSince and (os.clock() - missingAnchorSince) >= 1.5 then
+		return false, missingAnchorSince
+	end
+	return true, missingAnchorSince or os.clock()
+end
+
+-- UI WindUI (una sola tab)
+local isDesktop = UserInputService.KeyboardEnabled and UserInputService.MouseEnabled
+local Window = WindUI:CreateWindow({
+	Title = "MagicHub - Christmas Boss",
+	Icon = "lucide:snowflake",
+	Theme = "Crimson",
+	Size = UDim2.fromOffset(540, 520),
+	Resizable = true,
+	Folder = "MagicHub/ChristmasBoss/" .. tostring(LocalPlayer.UserId),
+	OpenButton = {
+		Title = "Boss Hub (+)",
+		CornerRadius = UDim.new(1, 0),
+		StrokeThickness = 2,
+		Enabled = true,
+		Draggable = true,
+		OnlyMobile = false,
+		Scale = isDesktop and 1.1 or 0.8,
+	},
+})
+
+local BossSection = Window:Section({ Title = "Christmas Boss", Icon = "lucide:skull", Opened = true })
+local BossTab = BossSection:Tab({ Title = "Auto Farm", Icon = "lucide:swords" })
+
+local statusParagraph = BossTab:Paragraph({
+	Title = "Estado",
+	Desc = "Inactivo",
+})
+
+local function setStatus(text)
+	pcall(function() statusParagraph:SetDesc(text) end)
+end
+
+BossTab:Toggle({
+	Title = "Auto Farm (Solo los que estén ON)",
+	Value = false,
+	Callback = function(v)
+		State.AutoFarm = v == true
+		setStatus(State.AutoFarm and "Farmeando bosses en ON..." or "Inactivo")
+	end,
+})
+
+BossTab:Toggle({
+	Title = "Fast Punch (al TP)",
+	Value = true,
+	Callback = function(v)
+		State.FastPunch = v == true
+	end,
+})
+
+BossTab:Toggle({
+	Title = "Auto TP Cofre al Morir",
+	Value = true,
+	Callback = function(v)
+		State.AutoChestOnDeath = v == true
+	end,
+})
+
+BossTab:Toggle({
+	Title = "Auto Open Chest",
+	Value = true,
+	Callback = function(v)
+		State.AutoOpenChest = v == true
+	end,
+})
+
+BossTab:Slider({
+	Title = "Altura sobre la cabeza",
+	Min = 2,
+	Max = 35,
+	Default = State.HeadHeightOffset,
+	Callback = function(val)
+		State.HeadHeightOffset = tonumber(val) or 5
+	end,
+})
+
+BossTab:Button({
+	Title = "TP + Abrir Crate (Último ON)",
+	Callback = function()
+		local tierKey = State.ActiveOrder[#State.ActiveOrder] or "T1"
+		local info
+		for _, t in ipairs(BOSS_TIERS) do
+			if t.tier == tierKey then info = t break end
+		end
+		if info and info.chestPos then
+			tpToPosition(info.chestPos, 6)
+			if State.AutoOpenChest then
+				tryOpenCrate(info.chestPos)
+			end
+		end
+	end,
+})
+
+BossTab:Section({ Title = "Bosses (ON / OFF)" })
+
+local UIReady = false
+
+for _, info in ipairs(BOSS_TIERS) do
+	local okToggle, err = pcall(function()
+		BossTab:Toggle({
+			Title = string.format("%s | %s", info.tier, info.name),
+			Desc = "ON: se farmea en Auto Farm | OFF: se ignora",
+			Value = State.EnabledBosses[info.tier] == true,
+			Callback = function(enabled)
+				setBossEnabled(info.tier, enabled)
+				if not UIReady then return end -- ignora el disparo al crear el toggle
+				if enabled then
+					local liveModel = findLiveBossModel(info.name)
+					setStatus(string.format("TP cabeza %s", info.tier))
+					tpAboveBoss(liveModel, info.bossPos)
+					if State.FastPunch then
+						equipAndPunch(liveModel)
+					end
+				end
+			end,
+		})
+	end)
+	if not okToggle then
+		warn("[MagicHub] Error creando toggle " .. info.tier .. ":", err)
+	end
+end
+
+UIReady = true
+
+if Window and Window.OnDestroy then
+	Window:OnDestroy(function()
+		State.Running = false
+		State.AutoFarm = false
+	end)
+end
+
+-- Loop principal: SOLO farmea los bosses que estén en ON
+task.spawn(function()
+	while State.Running do
+		if State.AutoFarm then
+			local queue = {}
+			for _, tierKey in ipairs(State.ActiveOrder) do
+				if State.EnabledBosses[tierKey] then
+					table.insert(queue, tierKey)
+				end
+			end
+
+			if #queue == 0 then
+				setStatus("Enciende al menos un boss en ON")
+				task.wait(0.4)
+			else
+				for _, tierKey in ipairs(queue) do
+					if not State.AutoFarm or not State.EnabledBosses[tierKey] or not State.Running then
+						break
+					end
+
+					local info
+					for _, t in ipairs(BOSS_TIERS) do
+						if t.tier == tierKey then info = t break end
+					end
+
+					if info then
+						local liveModel = findLiveBossModel(info.name)
+						State.CurrentBoss = liveModel
+						setStatus(string.format("Cabeza %s (%s)", info.tier, info.name))
+						tpAboveBoss(liveModel, info.bossPos)
+
+						local startTime = os.clock()
+						local missingAnchorSince = liveModel and os.clock() or nil
+
+						while State.AutoFarm and State.EnabledBosses[info.tier] and State.Running do
+							liveModel = findLiveBossModel(info.name)
+							State.CurrentBoss = liveModel
+							tpAboveBoss(liveModel, info.bossPos)
+
+							if State.FastPunch then
+								equipAndPunch(liveModel)
+							end
+
+							local alive, nextMissing = isBossAlive(liveModel, missingAnchorSince)
+							missingAnchorSince = nextMissing
+
+							if not alive then
+								setStatus(string.format("%s muerto!", info.tier))
+								break
+							end
+							if (os.clock() - startTime) >= 35 then
+								setStatus(string.format("Timeout %s", info.tier))
+								break
+							end
+							task.wait(0.12)
+						end
+
+						State.CurrentBoss = nil
+
+						if State.AutoFarm and State.EnabledBosses[info.tier] and State.AutoChestOnDeath and info.chestPos then
+							setStatus(string.format("Abriendo crate %s", info.tier))
+							tpToPosition(info.chestPos, 6)
+							local t0 = os.clock()
+							while State.AutoFarm and (os.clock() - t0) < 2.2 do
+								if State.AutoOpenChest then
+									tryOpenCrate(info.chestPos)
+								end
+								task.wait(0.35)
+							end
+						end
+					end
+				end
+			end
+		else
+			setStatus("Inactivo")
+			task.wait(0.25)
+		end
+	end
+end)
+
+-- Fast Punch continuo mientras AutoFarm esté activo
+task.spawn(function()
+	while State.Running do
+		if State.AutoFarm and State.FastPunch then
+			equipAndPunch(State.CurrentBoss)
+			RunService.Heartbeat:Wait()
+		else
+			task.wait(0.15)
+		end
+	end
+end)
