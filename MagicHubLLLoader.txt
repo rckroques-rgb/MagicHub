@@ -99,7 +99,7 @@ local function LoadSelector()
         local Title = "MagicHub | ML"
         local Description = Config.Description or "Choose your script..."
         local MainScriptURL = Config.MainScriptURL or "https://raw.githubusercontent.com/rckroques-rgb/MagicHub/refs/heads/main/MagicHub.txt"
-        local WindScriptURL = Config.WindScriptURL or "https://raw.githubusercontent.com/rckroques-rgb/MagicHub/refs/heads/main/MagicHubChristmass.txt"
+        local WindScriptURL = Config.WindScriptURL or "https://raw.githubusercontent.com/rckroques-rgb/MagicHub/refs/heads/main/Magic.txt"
         local PurpleColor = Color3.fromRGB(43, 165, 226)
         local LightPurple = Color3.fromRGB(0, 134, 201)
         local DarkPurple = Color3.fromRGB(0, 87, 130)
