@@ -1,4 +1,4 @@
--- NexusHub | Christmas Boss Hub (Todo en una sola tab: Auto Farm + ON/OFF)
+-- NexusHub | Christmas Boss Hub
 local Players = game:GetService("Players")
 local CollectionService = game:GetService("CollectionService")
 local ProximityPromptService = game:GetService("ProximityPromptService")
@@ -389,7 +389,7 @@ local function setStatus(text)
 end
 
 BossTab:Toggle({
-	Title = "Auto Farm (Solo los que estén ON)",
+	Title = "Auto Farm (🎄CHRISTMAS BOSS🎄)",
 	Value = false,
 	Callback = function(v)
 		State.AutoFarm = v == true
@@ -398,7 +398,7 @@ BossTab:Toggle({
 })
 
 BossTab:Toggle({
-	Title = "Fast Punch (al TP)",
+	Title = "Fast Punch👊",
 	Value = true,
 	Callback = function(v)
 		State.FastPunch = v == true
@@ -406,7 +406,7 @@ BossTab:Toggle({
 })
 
 BossTab:Toggle({
-	Title = "Auto TP Cofre al Morir",
+	Title = "Auto TP Cofre👋👑",
 	Value = true,
 	Callback = function(v)
 		State.AutoChestOnDeath = v == true
@@ -414,7 +414,7 @@ BossTab:Toggle({
 })
 
 BossTab:Toggle({
-	Title = "Auto Open Chest",
+	Title = "Auto Open Chest👑",
 	Value = true,
 	Callback = function(v)
 		State.AutoOpenChest = v == true
@@ -422,7 +422,7 @@ BossTab:Toggle({
 })
 
 BossTab:Slider({
-	Title = "Altura sobre la cabeza",
+	Title = "Altura sobre la cabeza👨",
 	Min = 6,
 	Max = 35,
 	Default = State.HeadHeightOffset,
@@ -432,7 +432,7 @@ BossTab:Slider({
 })
 
 BossTab:Button({
-	Title = "TP + Abrir Crate (Último ON)",
+	Title = "TP + Abrir Crate (Manual👋) ",
 	Callback = function()
 		local tierKey = State.ActiveOrder[#State.ActiveOrder] or State.LastBossTier or "T1"
 		local info = getTierInfo(tierKey)
@@ -445,7 +445,7 @@ BossTab:Button({
 	end,
 })
 
-BossTab:Section({ Title = "Bosses (ON / OFF)" })
+BossTab:Section({ Title = "Christmas Bosses Select👀" })
 
 for _, info in ipairs(BOSS_TIERS) do
 	BossTab:Toggle({
