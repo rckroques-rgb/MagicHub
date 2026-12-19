@@ -10,8 +10,6 @@ local MarketplaceService = game:GetService("MarketplaceService")
 local localPlayer = Players.LocalPlayer
 if not localPlayer then return end
 
-local DISCORD_INVITE = "https://discord.gg/WRJ5RYpq6Z"
-
 -- Limpiar instancias anteriores
 pcall(function()
 	local hosts = { CoreGui, localPlayer:FindFirstChild("PlayerGui") }
